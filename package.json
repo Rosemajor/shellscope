@@ -1,0 +1,72 @@
+{
+  "name": "shellscope",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ShellScope：本地优先的开源 SSH 主机管理与运维桌面工具（SSH / SFTP / 监控 / 数据库 / 笔记 / AI）",
+  "license": "MIT",
+  "author": "Rosemajor",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rosemajor/shellscope.git"
+  },
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "test": "node scripts/test-backend.mjs && node scripts/test.mjs",
+    "dist": "electron-builder --win --x64",
+    "pack": "electron-builder --dir --win --x64"
+  },
+  "build": {
+    "appId": "com.shellscope.app",
+    "productName": "ShellScope",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "playwright-core": "^1.65.1"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-web-links": "0.12.0",
+    "@xterm/xterm": "6.0.0",
+    "archiver": "8.0.0",
+    "mysql2": "3.24.6",
+    "pg": "8.16.3",
+    "serialport": "13.0.0",
+    "sql.js": "1.13.0",
+    "ssh2": "1.17.0",
+    "systeminformation": "5.33.26",
+    "ws": "8.23.1",
+    "yauzl": "3.4.0",
+    "zmodem.js": "0.1.10"
+  },
+  "overrides": {
+    "glob": "14.0.6",
+    "minimatch": "11.0.10"
+  }
+}

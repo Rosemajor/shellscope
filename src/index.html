@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; font-src 'self' data:;" />
+  <title>ShellScope</title>
+  <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside id="icon-rail" class="icon-rail" aria-label="主导航"></aside>
+    <header id="topbar" class="topbar"></header>
+    <aside id="secondary" class="secondary"></aside>
+    <main id="main-content" class="main-content" tabindex="-1"></main>
+  </div>
+  <div id="modal-root" class="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="command-menu-root" class="command-menu-root"></div>
+  <div id="boot" class="boot-state"><span class="boot-mark">›_</span><span>正在载入本地工作区…</span></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
