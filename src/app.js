@@ -27,7 +27,8 @@ const emptyState = {
   settings: {
     theme: 'dark', fontSize: 13, defaultProtocol: 'SSH', recording: false,
     confirmOnClose: true, monitorInterval: 5000,
-    ai: { model: '', baseUrl: '', apiKey: '', temperature: 0.3 },
+    ai: { model: '', baseUrl: '', apiKey: '', temperature: 0.3, enableBuiltinTools: true },
+    mcp: { servers: [], server: { enabled: false, port: 47123, allowExec: false, token: '' } },
   },
 };
 
@@ -61,6 +62,7 @@ export const app = {
     noteSearch: '', noteGroup: 'all', selectedNoteId: '', noteMode: 'markdown', noteDirty: false,
     sqlQuery: 'SELECT * FROM sqlite_master LIMIT 20;', sqlResult: null, selectedSqlId: '', sqlStatuses: new Map(), sqlSchema: [], sqlRunning: false,
     chatContext: true, conversations: [], activeConversationId: '', aiBusy: false,
+    aiTools: false, aiPendingMessage: null, aiRequestId: '',
     aiController: null, settingsSection: 'general', appVersion: '',
   },
 };
@@ -139,6 +141,13 @@ function normalizeState(raw) {
   merged.settings.defaultProtocol = source.settings?.defaultProtocol || 'SSH';
   merged.settings.monitorInterval = Number(source.settings?.monitorInterval ?? 5000);
   merged.settings.ai = { ...structuredClone(emptyState.settings.ai), ...(source.settings?.ai || {}) };
+  const rawMcp = source.settings?.mcp || {};
+  merged.settings.mcp = {
+    ...structuredClone(emptyState.settings.mcp),
+    ...rawMcp,
+    servers: Array.isArray(rawMcp.servers) ? rawMcp.servers : [],
+    server: { ...structuredClone(emptyState.settings.mcp.server), ...(rawMcp.server || {}) },
+  };
   return merged;
 }
 

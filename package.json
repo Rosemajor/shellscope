@@ -1,8 +1,8 @@
 {
   "name": "shellscope",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "ShellScope：本地优先的开源 SSH 主机管理与运维桌面工具（SSH / SFTP / 监控 / 数据库 / 笔记 / AI）",
+  "description": "ShellScope：本地优先的开源 SSH 主机管理与运维桌面工具（SSH / SFTP / 监控 / 数据库 / 笔记 / AI / MCP）",
   "license": "MIT",
   "author": "Rosemajor",
   "repository": {

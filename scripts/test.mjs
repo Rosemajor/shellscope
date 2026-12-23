@@ -248,6 +248,7 @@ async function main() {
   });
 
   let sessionId;
+  let mcpPort = 0;
   await record('SSH 主机密钥确认与终端连接', async () => {
     await page.evaluate(() => {
       window.__replicaSshOutput = '';
@@ -619,6 +620,129 @@ async function main() {
     await page.getByText('本地备份与加密同步', { exact: true }).waitFor();
   });
 
+  await record('MCP 客户端与服务端配置', async () => {
+    await page.getByTestId('nav-ai').click();
+    await page.getByText('配置你的 AI 助手', { exact: true }).waitFor();
+    await page.locator('#topbar [data-action="mcp-settings"]').click();
+    const modal = page.getByRole('dialog', { name: 'MCP 服务器与工具' });
+    await modal.waitFor();
+    await modal.locator('[data-modal-action="add-mcp-server"]').click();
+    const editModal = page.getByRole('dialog', { name: '添加 MCP 服务器' });
+    await editModal.waitFor();
+    await editModal.locator('#mcp-name').fill('Fixture MCP');
+    await editModal.locator('#mcp-command').fill(process.execPath);
+    await editModal.locator('#mcp-args').fill(path.join(project, 'scripts', 'fixture-mcp-stdio.mjs'));
+    await editModal.locator('.modal-footer [data-modal-action="save"]').click();
+    const reopened = page.getByRole('dialog', { name: 'MCP 服务器与工具' });
+    await reopened.waitFor();
+    const row = reopened.locator('.mcp-server-row').filter({ hasText: 'Fixture MCP' });
+    await row.waitFor();
+    await row.locator('[data-modal-action="test-mcp-server"]').click();
+    await page.locator('.toast-message').filter({ hasText: '发现 2 个工具' }).waitFor({ timeout: 30000 });
+
+    mcpPort = 47200 + Math.floor(Math.random() * 400);
+    await reopened.locator('#mcp-server-enabled').check();
+    await reopened.locator('#mcp-server-port').fill(String(mcpPort));
+    await reopened.locator('#mcp-server-token').fill('ui-test-token');
+    await reopened.locator('.modal-footer [data-modal-action="save"]').click();
+    const runningModal = page.getByRole('dialog', { name: 'MCP 服务器与工具' });
+    await runningModal.locator('.mcp-section-head .badge').filter({ hasText: `运行中 · http://127.0.0.1:${mcpPort}/mcp` }).waitFor({ timeout: 15000 });
+    const status = await invoke(page, 'getMcpStatus');
+    assert.equal(status.running, true);
+    assert.equal(status.port, mcpPort);
+    assert.deepEqual(status.tools, ['list_hosts', 'get_host', 'list_notes', 'list_commands']);
+    await runningModal.locator('#mcp-server-enabled').uncheck();
+    await runningModal.locator('.modal-footer [data-modal-action="save"]').click();
+    const stoppedModal = page.getByRole('dialog', { name: 'MCP 服务器与工具' });
+    await stoppedModal.locator('.mcp-section-head .badge').filter({ hasText: '未启用' }).waitFor({ timeout: 15000 });
+    const stoppedStatus = await invoke(page, 'getMcpStatus');
+    assert.equal(stoppedStatus.running, false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'MCP 服务器与工具' }).waitFor({ state: 'hidden' });
+    await page.screenshot({ path: path.join(runDir, 'ai-page.png') });
+  }, 60000);
+
+  await record('AI 流式回复、内置工具与 MCP 工具调用', async () => {
+    const requests = [];
+    const mock = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        const payload = JSON.parse(raw);
+        requests.push(payload);
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
+        const send = (value) => res.write(`data: ${JSON.stringify(value)}\n\n`);
+        const toolMessages = payload.messages.filter((message) => message.role === 'tool');
+        if (toolMessages.length === 0) {
+          send({ choices: [{ delta: { role: 'assistant', content: '我来查询。' } }] });
+          send({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_ui_hosts', type: 'function', function: { name: 'shellscope_list_hosts', arguments: '{}' } }] } }] });
+          send({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+        } else if (toolMessages.length === 1) {
+          send({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_ui_mcp', type: 'function', function: { name: 'mcp_0_echo', arguments: '{"text":"ui-mcp"}' } }] } }] });
+          send({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+        } else {
+          send({ choices: [{ delta: { content: '已通过内置工具' } }] });
+          send({ choices: [{ delta: { content: '读取主机列表，并通过 MCP 返回 ui-mcp。' } }] });
+          send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+        }
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+    await new Promise((resolve, reject) => { mock.once('error', reject); mock.listen(0, '127.0.0.1', resolve); });
+    const aiPort = mock.address().port;
+    try {
+      await page.locator('#topbar [data-action="ai-settings"]').click();
+      const settingsModal = page.getByRole('dialog', { name: 'AI 接口设置' });
+      await settingsModal.waitFor();
+      await settingsModal.locator('#ai-model').fill('ui-mock-model');
+      await settingsModal.locator('#ai-base-url').fill(`http://127.0.0.1:${aiPort}/v1`);
+      await settingsModal.locator('.modal-footer [data-modal-action="save"]').click();
+      await settingsModal.waitFor({ state: 'hidden' });
+      const state = await invoke(page, 'getState');
+      assert.equal(state.settings.ai.model, 'ui-mock-model');
+      assert.equal(state.settings.ai.enableBuiltinTools, true);
+      assert.ok(!Object.hasOwn(state.settings.ai, 'apiKey'));
+
+      await page.evaluate(() => {
+        window.__aiEvents = [];
+        window.__aiUnsubscribe = window.shellscope.onEvent((event, payload) => {
+          if (event === 'ai:delta' || event === 'ai:tool') window.__aiEvents.push({ event, payload });
+        });
+      });
+      await page.locator('[data-change="ai-tools"]').check();
+      await page.locator('[data-ai-input]').fill('列出当前主机并通过 MCP 回显');
+      await page.locator('[data-action="ai-send"]').click();
+      await page.locator('.chat-message.assistant .chat-bubble').filter({ hasText: '已通过内置工具读取主机列表，并通过 MCP 返回 ui-mcp。' }).waitFor({ timeout: 30000 });
+      const toolNames = await page.locator('.chat-message.assistant .chat-tool-name').allInnerTexts();
+      assert.deepEqual(toolNames, ['shellscope_list_hosts', 'mcp_0_echo']);
+      assert.equal(requests.length, 3);
+      assert.equal(requests[0].stream, true);
+      const toolNamesSent = requests[0].tools.map((tool) => tool.function.name);
+      assert.ok(toolNamesSent.includes('shellscope_list_hosts'));
+      assert.ok(toolNamesSent.includes('mcp_0_echo'));
+      assert.equal(requests[1].messages.at(-1).role, 'tool');
+      assert.match(requests[1].messages.at(-1).content, /Regression SSH/);
+      assert.equal(requests[2].messages.at(-1).content, 'echo:ui-mcp');
+      const events = await page.evaluate(() => { window.__aiUnsubscribe?.(); return window.__aiEvents; });
+      const deltas = events.filter((item) => item.event === 'ai:delta').map((item) => item.payload.delta).join('');
+      assert.match(deltas, /我来查询。/);
+      assert.match(deltas, /并通过 MCP 返回 ui-mcp。/);
+      const toolEvents = events.filter((item) => item.event === 'ai:tool');
+      assert.equal(toolEvents.filter((item) => item.payload.phase === 'start').length, 2);
+      assert.equal(toolEvents.filter((item) => item.payload.phase === 'end' && item.payload.error === false).length, 2);
+      const assistantText = await page.locator('.chat-message.assistant .chat-bubble').innerText();
+      assert.match(assistantText, /我来查询。/);
+      assert.match(assistantText, /已通过内置工具读取主机列表/);
+      await page.locator('.chat-tool-details').last().locator('summary').click();
+      await page.locator('.chat-tool-pre').filter({ hasText: 'echo:ui-mcp' }).waitFor();
+      await page.screenshot({ path: path.join(runDir, 'ai-mcp-chat.png') });
+    } finally {
+      mock.closeAllConnections?.();
+      await new Promise((resolve) => mock.close(resolve));
+    }
+  }, 60000);
+
   await record('重启后状态恢复', async () => {
     await stopApp();
     page = await launch();
@@ -629,6 +753,12 @@ async function main() {
     assert.ok(state.sqlConnections.some((item) => item.name === 'Regression SQLite'));
     assert.ok(state.hosts.some((item) => item.name === 'Regression VNC'));
     assert.ok(state.hosts.find((item) => item.name === 'Regression SSH').hasPassword);
+    assert.equal(state.settings.ai.model, 'ui-mock-model');
+    assert.equal(state.settings.ai.enableBuiltinTools, true);
+    assert.ok(state.settings.mcp.servers.some((item) => item.name === 'Fixture MCP' && item.enabled));
+    assert.equal(state.settings.mcp.server.enabled, false);
+    assert.equal(state.settings.mcp.server.port, mcpPort);
+    assert.equal(state.settings.mcp.server.token, 'ui-test-token');
   });
 
   report.finishedAt = new Date().toISOString();

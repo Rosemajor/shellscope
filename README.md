@@ -19,13 +19,16 @@
 - **数据库管理**：MySQL / PostgreSQL / SQLite 连接管理、SQL 编辑器与结果表格、查询取消。
 - **指令集**：命令模板变量（`{{变量名}}`）、分组管理、对选中主机批量执行。
 - **笔记**：Markdown 笔记与安全预览（不执行 HTML / 脚本）。
-- **AI 助手**：自带 OpenAI 兼容接口配置（模型名 / Base URL / API Key），支持多会话与「注入当前主机上下文」，密钥只保存在本地。
+- **AI 助手**：自带 OpenAI 兼容接口配置（模型名 / Base URL / API Key / 温度），支持多会话、流式输出与随时中止、「注入当前主机上下文」；支持 OpenAI tools 函数调用循环（最多 6 轮），可调用内置工具（列出主机 / 执行 SSH 命令 / 检索笔记）以及已启用的 MCP 工具，对话中展示每次工具调用的参数、结果与耗时；密钥只保存在本地。
+- **MCP**：内置 MCP（Model Context Protocol `2025-03-26`）客户端与服务端。客户端支持 stdio 与 Streamable HTTP 两种传输，可添加 / 启停 / 编辑 / 删除 / 测试服务器并自动把工具接入 AI 助手；服务端可选开放 `http://127.0.0.1:<端口>/mcp`，使用 Bearer Token 鉴权，向外部 MCP 客户端暴露只读的主机 / 笔记 / 指令工具，SSH 命令执行默认关闭、需显式开启，且永不返回密码或私钥。
 - **本地数据**：JSON 导出导入、密码加密的本地同步文件（AES-GCM），敏感字段使用系统安全存储（Electron `safeStorage`）加密落盘。
 - **体验**：深色 / 浅色 / 跟随系统主题、可折叠侧栏、系统托盘驻留（关闭窗口不退出，托盘右键退出）、单实例运行。
 
 | 终端与内置工具 | SFTP 文件管理 |
 | --- | --- |
 | ![终端](docs/screenshots/terminal.png) | ![SFTP](docs/screenshots/sftp.png) |
+
+![AI 助手与 MCP 工具调用](docs/screenshots/ai-mcp.png)
 
 ## 快速开始
 
@@ -48,8 +51,8 @@ npm run pack     # 仅生成免安装目录 release/win-unpacked/
 npm test
 ```
 
-- `scripts/test-backend.mjs`：14 项后端检查（存储加密、路径守卫、压缩包穿越防护、SSH/SFTP/ZMODEM 往返、监控解析、加密同步、SQLite 等）。
-- `scripts/test.mjs`：17 项界面端到端检查（通过 Playwright 驱动真实 Electron 窗口，连接本地 SSH / VNC fixture）。
+- `scripts/test-backend.mjs`：18 项后端检查（存储加密、路径守卫、压缩包穿越防护、SSH/SFTP/ZMODEM 往返、监控解析、加密同步、SQLite、AI 流式与工具调用、MCP 客户端 / 服务端等）。
+- `scripts/test.mjs`：19 项界面端到端检查（通过 Playwright 驱动真实 Electron 窗口，连接本地 SSH / VNC fixture，并使用本地模拟 AI 接口与 MCP fixture）。
 
 测试只使用临时用户目录与本地 fixture，不会读取或修改你正在使用的应用数据。
 
@@ -66,9 +69,9 @@ npm test
 
 ```
 assets/          应用图标（ico / png / svg）
-electron/        主进程：main / preload / store / sessions / monitor / sql / sync / archives / vnc / ai
+electron/        主进程：main / preload / store / sessions / monitor / sql / sync / archives / vnc / ai / mcp
 src/             渲染层：index.html、styles.css、app.js、terminal.js、views/*（原生 ES Modules）
-scripts/         测试与本地 fixture（fixture-ssh、fixture-vnc、test-backend、test、make-icon）
+scripts/         测试与本地 fixture（fixture-ssh、fixture-vnc、fixture-mcp-stdio、test-backend、test、make-icon）
 docs/            文档与界面截图
 ```
 
@@ -79,7 +82,9 @@ docs/            文档与界面截图
 - 渲染进程发起的 HTTP(S) 请求被拦截，仅允许本地 `ws://127.0.0.1` / `ws://localhost` 连接；AI 请求、SSH、SQL、监控等网络访问均由主进程后端完成。
 - 本地文件读写需要用户通过文件对话框授权（PathGuard），压缩包解压防目录穿越。
 - 应用无遥测、无云账号、无自动上传；默认示例主机全部使用文档网段 `192.0.2.0/24`，不包含任何真实地址或凭据。
-- AI 请求只会发送到你自己配置的 Base URL，API Key 仅保存在本机。
+- AI 请求只会发送到你自己配置的 Base URL，API Key 仅保存在本机（经 `safeStorage` 加密，界面与导出均不回显明文）。
+- 外部 MCP 服务端只监听 `127.0.0.1`，所有请求需携带 Bearer Token（常量时间比较）；工具返回内容不会包含主机密码、私钥或口令；SSH 执行工具默认关闭，开启后等同于允许调用方以已保存凭证在主机上执行命令，请自行评估风险。
+- MCP 客户端会按你的配置启动本地 stdio 命令或连接远程 HTTP 服务，请只添加可信的 MCP 服务器。
 
 发现安全问题请通过 GitHub Issues 或仓库 Security 页面反馈。
 

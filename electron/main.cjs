@@ -21,6 +21,7 @@ const { SyncManager } = require('./sync.cjs');
 const { ArchiveManager } = require('./archives.cjs');
 const { VNCManager } = require('./vnc.cjs');
 const { aiChat } = require('./ai.cjs');
+const { MCPManager, ShellScopeMcpServer, createBuiltinTools } = require('./mcp.cjs');
 
 app.setName('ShellScope');
 
@@ -34,6 +35,9 @@ let sql = null;
 let sync = null;
 let archives = null;
 let vnc = null;
+let mcpClients = null;
+let mcpServer = null;
+const aiRequests = new Map();
 let paths = null;
 let shuttingDown = false;
 const testDialogs = { openPath: '', savePath: '' };
@@ -126,10 +130,76 @@ function trustedSender(event) {
   }
 }
 
+async function applyMcpServer() {
+  if (!mcpServer) return null;
+  try {
+    const status = await mcpServer.apply(store.get().settings.mcp?.server || {});
+    if (status.error) console.error('[ShellScope] MCP server:', status.error);
+    return status;
+  } catch (error) {
+    console.error('[ShellScope] MCP server failed:', safeError(error, store?.secretValues() || []).error);
+    return mcpServer.status();
+  }
+}
+
+async function aiChatRequest(messages, settings, options) {
+  const rawOptions = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
+  const requestId = rawOptions.requestId === undefined
+    ? `ai-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    : text(rawOptions.requestId, 'requestId', { min: 1, max: 128, allowEmpty: false });
+  if (aiRequests.has(requestId)) throw new AppError('Duplicate AI request id', 'INVALID_ARGUMENT');
+  const controller = new AbortController();
+  aiRequests.set(requestId, controller);
+  try {
+    let tools = [];
+    let toolRunner;
+    const warnings = [];
+    if (rawOptions.useTools === true) {
+      const current = store.get();
+      const runners = new Map();
+      if (current.settings.ai?.enableBuiltinTools !== false) {
+        const builtin = createBuiltinTools({ store, sessions });
+        tools = tools.concat(builtin.tools);
+        for (const [name, runner] of builtin.runners) runners.set(name, runner);
+      }
+      const resolved = await mcpClients.resolveTools(current.settings.mcp?.servers || []);
+      tools = tools.concat(resolved.openaiTools);
+      for (const [name, runner] of resolved.runners) runners.set(name, runner);
+      warnings.push(...resolved.warnings);
+      toolRunner = async (name, args, meta) => {
+        const runner = runners.get(name);
+        if (!runner) throw new AppError(`Unknown tool: ${name}`, 'TOOL_NOT_FOUND');
+        return runner(args, meta);
+      };
+    }
+    const result = await aiChat(messages, settings, {
+      tools,
+      toolRunner,
+      maxRounds: rawOptions.maxRounds,
+      signal: controller.signal,
+      onDelta: (delta) => emit('ai:delta', { requestId, delta }),
+      onTool: (toolEvent) => emit('ai:tool', { requestId, ...toolEvent })
+    });
+    return { requestId, ...result, ...(warnings.length ? { warnings } : {}) };
+  } catch (error) {
+    if (controller.signal.aborted) throw new AppError('AI request stopped', 'AI_ABORTED');
+    throw error;
+  } finally {
+    aiRequests.delete(requestId);
+  }
+}
+
 function registerIpc() {
   const handlers = {
     getState: () => store.getState(),
-    saveState: (patch) => store.saveState(patch),
+    saveState: async (patch) => {
+      const state = await store.saveState(patch);
+      if (patch && patch.settings && patch.settings.mcp !== undefined) {
+        if (patch.settings.mcp.servers !== undefined) await mcpClients.closeAll();
+        await applyMcpServer();
+      }
+      return state;
+    },
     vncConnect: (hostId) => vnc.connect(hostId),
     vncDisconnect: (sessionId) => vnc.disconnect(sessionId),
     selectFile: (filters) => selectFile(filters),
@@ -178,7 +248,16 @@ function registerIpc() {
     telnetWrite: (sessionId, data) => sessions.telnetWrite(sessionId, data),
     telnetDisconnect: (sessionId) => sessions.telnetDisconnect(sessionId),
     rdpLaunch: (host) => sessions.rdpLaunch(host),
-    aiChat: (messages, settings) => aiChat(messages, settings),
+    aiChat: (messages, settings, options) => aiChatRequest(messages, settings, options),
+    aiAbort: (requestId) => {
+      const id = text(requestId, 'requestId', { min: 1, max: 128, allowEmpty: false });
+      const controller = aiRequests.get(id);
+      if (!controller) return { aborted: false };
+      controller.abort();
+      return { aborted: true };
+    },
+    mcpListTools: async (server) => ({ tools: await mcpClients.listTools(server) }),
+    getMcpStatus: () => mcpServer.status(),
     sessionStartLog: (sessionId) => sessions.sessionStartLog(sessionId),
     sessionStopLog: (sessionId) => sessions.sessionStopLog(sessionId),
     getSessionHistory: () => sessions.getSessionHistory(),
@@ -320,6 +399,10 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   shuttingDown = true;
   (async () => {
+    for (const controller of aiRequests.values()) { try { controller.abort(); } catch { /* ignore */ } }
+    aiRequests.clear();
+    try { await mcpServer?.stop(); } catch (error) { console.error('[ShellScope]', safeError(error, store?.secretValues()).error); }
+    try { await mcpClients?.closeAll(); } catch (error) { console.error('[ShellScope]', safeError(error, store?.secretValues()).error); }
     try { await sessions?.closeAll(); } catch (error) { console.error('[ShellScope]', safeError(error, store?.secretValues()).error); }
     try { await sql?.closeAll(); } catch (error) { console.error('[ShellScope]', safeError(error, store?.secretValues()).error); }
     vnc?.closeAll();
@@ -333,7 +416,7 @@ app.on('before-quit', (event) => {
   });
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!singleInstanceLock) return;
   try {
     if (!fs.existsSync(indexPath)) throw new AppError(`Local renderer entry is missing: ${indexPath}`, 'RENDERER_MISSING');
@@ -346,9 +429,12 @@ app.whenReady().then(() => {
     sync = new SyncManager({ store, userData, selectSave, selectOpen, paths });
     archives = new ArchiveManager({ paths });
     vnc = new VNCManager({ store, emit });
+    mcpClients = new MCPManager();
+    mcpServer = new ShellScopeMcpServer({ store, sessions });
     registerIpc();
     createTray();
     createWindow();
+    await applyMcpServer();
   } catch (error) {
     console.error('[ShellScope]', safeError(error).error);
     dialog.showErrorBox('ShellScope startup failed', safeError(error).error);

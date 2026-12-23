@@ -100,7 +100,8 @@ function seedState() {
       view: 'card',
       terminalFontSize: 14,
       terminalTheme: 'dark',
-      ai: { baseUrl: '', apiKey: '', model: '' },
+      ai: { baseUrl: '', apiKey: '', model: '', temperature: 0.3, enableBuiltinTools: true },
+      mcp: { servers: [], server: { enabled: false, port: 47123, allowExec: false, token: '' } },
       syncFolder: '',
       recording: false
     },
@@ -207,9 +208,56 @@ function normalizeSettings(value) {
   text(ai.baseUrl || '', 'settings.ai.baseUrl', { max: 2048 });
   text(ai.model || '', 'settings.ai.model', { max: 256 });
   if (ai.apiKey !== undefined && ai.apiKey !== null) normalizeSecret(ai.apiKey, 'settings.ai.apiKey');
+  if (ai.temperature !== undefined) {
+    if (typeof ai.temperature !== 'number' || !Number.isFinite(ai.temperature) || ai.temperature < 0 || ai.temperature > 2) {
+      invalid('settings.ai.temperature must be a number in 0..2');
+    }
+  } else {
+    ai.temperature = 0.3;
+  }
+  ai.enableBuiltinTools = bool(ai.enableBuiltinTools ?? true, 'settings.ai.enableBuiltinTools');
   delete ai.hasApiKey;
   settings.ai = ai;
+  const mcp = object(settings.mcp || {}, 'settings.mcp', 512 * 1024);
+  mcp.servers = array(mcp.servers || [], 'settings.mcp.servers', { max: 20 }).map(normalizeMcpServer);
+  const mcpServer = object(mcp.server || {}, 'settings.mcp.server', 16 * 1024);
+  const mcpToken = text(mcpServer.token || '', 'settings.mcp.server.token', { max: 256 });
+  mcp.server = {
+    enabled: bool(mcpServer.enabled ?? false, 'settings.mcp.server.enabled'),
+    port: int(mcpServer.port ?? 47123, 'settings.mcp.server.port', { min: 1024, max: 65535 }),
+    allowExec: bool(mcpServer.allowExec ?? false, 'settings.mcp.server.allowExec'),
+    token: mcpToken
+  };
+  settings.mcp = mcp;
   return settings;
+}
+
+function normalizeMcpPairs(value, name, maxEntries = 64) {
+  return array(value || [], name, { max: maxEntries }).map((pair, index) => {
+    const entry = object(pair, `${name}[${index}]`, 16 * 1024);
+    const key = text(entry.key, `${name}[${index}].key`, { min: 1, max: 128, allowEmpty: false });
+    if (!/^[A-Za-z0-9_.-]+$/.test(key)) invalid(`${name}[${index}].key contains invalid characters`);
+    const valueText = text(entry.value ?? '', `${name}[${index}].value`, { max: 8192 });
+    if (/[\r\n]/.test(valueText)) invalid(`${name}[${index}].value contains a line break`);
+    return { key, value: valueText };
+  });
+}
+
+function normalizeMcpServer(value, index) {
+  const name = `settings.mcp.servers[${index}]`;
+  const server = object(value, name, 128 * 1024);
+  identifier(server.id, `${name}.id`);
+  text(server.name, `${name}.name`, { min: 1, max: 200, allowEmpty: false });
+  const transport = oneOf(server.transport || 'stdio', `${name}.transport`, ['stdio', 'http']);
+  const enabled = bool(server.enabled ?? true, `${name}.enabled`);
+  const command = text(server.command || '', `${name}.command`, { max: 1024 });
+  const args = array(server.args || [], `${name}.args`, { max: 100 }).map((arg, argIndex) => text(arg, `${name}.args[${argIndex}]`, { max: 4096 }));
+  const env = normalizeMcpPairs(server.env, `${name}.env`);
+  const url = text(server.url || '', `${name}.url`, { max: 2048 });
+  const headers = normalizeMcpPairs(server.headers, `${name}.headers`);
+  return transport === 'stdio'
+    ? { id: server.id, name: server.name, transport, enabled, command, args, env, url: '', headers: [] }
+    : { id: server.id, name: server.name, transport, enabled, command: '', args: [], env: [], url, headers };
 }
 
 function normalizeKnownHosts(value) {
