@@ -24,11 +24,29 @@
 - **本地数据**：JSON 导出导入、密码加密的本地同步文件（AES-GCM），敏感字段使用系统安全存储（Electron `safeStorage`）加密落盘。
 - **体验**：深色 / 浅色 / 跟随系统主题、可折叠侧栏、系统托盘驻留（关闭窗口不退出，托盘右键退出）、单实例运行。
 
-| 终端与内置工具 | SFTP 文件管理 |
-| --- | --- |
-| ![终端](docs/screenshots/terminal.png) | ![SFTP](docs/screenshots/sftp.png) |
+## 界面截图
 
-![AI 助手与 MCP 工具调用](docs/screenshots/ai-mcp.png)
+以下截图均在隔离的临时数据目录中、连接本地 fixture 拍摄，主机、凭证、数据库与对话内容全部为演示数据。
+
+| 终端与快捷指令 | 远程监控（GPU） |
+| --- | --- |
+| ![终端](docs/screenshots/terminal.png) | ![远程监控](docs/screenshots/monitor-gpu.png) |
+
+| SFTP 文件管理 | VNC 远程桌面 |
+| --- | --- |
+| ![SFTP](docs/screenshots/sftp.png) | ![VNC](docs/screenshots/vnc.png) |
+
+| 指令集 | 笔记与 Markdown 预览 |
+| --- | --- |
+| ![指令集](docs/screenshots/commands.png) | ![笔记](docs/screenshots/notes.png) |
+
+| SQL 查询 | 设置 |
+| --- | --- |
+| ![SQL](docs/screenshots/sql.png) | ![设置](docs/screenshots/settings.png) |
+
+| AI 助手与 MCP 工具调用 | MCP 服务器与工具 |
+| --- | --- |
+| ![AI 助手与 MCP 工具调用](docs/screenshots/ai-mcp.png) | ![MCP 设置](docs/screenshots/mcp-settings.png) |
 
 ## 快速开始
 
